@@ -1,0 +1,42 @@
+# Runtime settings. mode is hard-locked to "paper"; the loader raises on anything else.
+mode: paper
+dex: xyz
+interval: 1h
+db_path: data/paper.sqlite
+
+strategy:
+  name: ema_trend
+  fast: 20
+  slow: 50
+  atr_period: 14
+  atr_stop_mult: 2.0
+  allow_short: true
+
+pm:                                   # PM sizing is a proposal; the Risk Manager still enforces every limit independently
+  target_risk_pct: 0.5                # % of equity risked per trade at the stop (below the 1% hard limit)
+  max_order_notional_pct_equity: 35
+  min_order_notional_usd: 10
+
+fees:
+  tier: 0                             # 14d weighted volume tier (0 = base). Paper account is assumed to have no staking/referral discounts.
+
+api:
+  budget_weight_per_min: 1000         # Hyperliquid limit is 1200/min/IP; stay under it
+  timeout_s: 15
+  max_retries: 4
+
+approvals:
+  expiry_minutes: 15                  # pending live proposals expire after this
+
+run:
+  loop_seconds: 60
+
+backtest:
+  days: 90
+  warmup_bars: 100
+  # The API has no historical L2 books, so backtests use an ASSUMED synthetic book around the bar open.
+  # Calibrated conservatively against one live snapshot (2026-12-09): measured full spreads 0.35-1.07 bps.
+  half_spread_bps: 0.5
+  level_step_bps: 0.5
+  level_notional_usd: 50000
+  closed_session_spread_mult: 4.0     # ASSUMPTION: wider/thinner book while the external price source is closed

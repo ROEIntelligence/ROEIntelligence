@@ -1,0 +1,40 @@
+# Closure calendar for the xyz HIP-3 deployment's EXTERNAL price sources. 2026 only (valid_through below).
+# Sources (read 2026-12-09):
+#   https://docs.trade.xyz/perpetuals/specifications-and-schedules/holiday-closures   (holiday dates; ET)
+#   https://docs.trade.xyz/llms-full.txt  (single stocks: external pricing "24/5, Sunday 8:05 PM ET to Friday 8:00 PM ET";
+#                                          US indices: futures-derived pricing 23/5, Sunday 6:00 PM - Friday 5:00 PM ET,
+#                                          daily gap 5:00-6:00 PM ET)
+# While the external source is closed, the oracle runs on trade[XYZ]'s internal pricing and the mark price is limited by
+# "discovery bounds" (+/- 1/maxLeverage around a reference price, re-anchoring a limited number of times):
+#   https://docs.trade.xyz/perp-mechanics/discovery-bounds
+# The perp itself keeps trading 24/7 (Hyperliquid 1h candles exist for every hour of the weekend).
+# Early-close and overnight-session handling below is a documented APPROXIMATION of the published tables.
+valid_through: "2026-12-31"
+markets:            # symbol -> session class
+  "xyz:XYZ100": index_23_5
+  "xyz:SP500": index_23_5
+  "xyz:NVDA": equity_24_5
+  "xyz:TSLA": equity_24_5
+  "xyz:GOOGL": equity_24_5
+  "xyz:META": equity_24_5
+rth:                # US cash session, ET (Mon-Fri), used for the optional outside-RTH cap
+  open: "09:30"
+  close: "16:00"
+equity_24_5:
+  closed_dates: ["2026-01-01","2026-01-19","2026-02-16","2026-04-03","2026-05-25","2026-06-19","2026-07-03","2026-09-07","2026-11-26","2026-12-25"]
+  early_close: {"2026-11-27": "13:00", "2026-12-24": "13:00"}          # ET; external closed from this time until 20:00 ET
+  overnight_closed_dates: ["2026-01-18","2026-02-15","2026-04-02","2026-05-24","2026-06-18","2026-07-03","2026-09-06","2026-11-25","2026-12-24"]   # evening (>=20:00 ET) closed
+index_23_5:
+  closed_dates: ["2026-01-01","2026-12-25"]
+  open_windows:       # ET date -> list of [from, to) windows during which futures pricing is available
+    "2026-01-19": [["00:00","13:00"],["18:00","24:00"]]
+    "2026-02-16": [["00:00","13:00"],["18:00","24:00"]]
+    "2026-04-03": [["00:00","09:15"]]
+    "2026-05-25": [["00:00","13:00"],["18:00","24:00"]]
+    "2026-06-19": [["00:00","13:00"]]
+    "2026-07-03": [["00:00","13:00"]]
+    "2026-09-07": [["00:00","13:00"],["18:00","24:00"]]
+    "2026-11-26": [["00:00","13:00"],["18:00","24:00"]]
+    "2026-11-27": [["00:00","13:15"]]
+    "2026-12-24": [["00:00","13:15"]]
+    "2026-12-31": [["00:00","17:00"]]

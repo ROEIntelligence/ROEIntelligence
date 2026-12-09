@@ -21,9 +21,8 @@ from .models import HOUR_MS
 from .pm import PMCoordinator
 from .risk import RiskManager
 from .sessions import SessionCalendar
+from .analyst import build_specialists
 from .sources import HistoricalSource, SyntheticBookModel
-from .specialists import FundamentalSpecialist, SentimentSpecialist, TechnicalSpecialist
-from .strategy import build_strategy
 
 
 def make_synth(settings: Settings, cal: SessionCalendar) -> SyntheticBookModel:
@@ -34,8 +33,11 @@ def make_synth(settings: Settings, cal: SessionCalendar) -> SyntheticBookModel:
 
 def run_backtest(settings: Settings, risk_cfg: RiskConfig, client: HyperliquidInfoClient, days: int, db_path: str,
                  log=print, sim_manual_reset: bool = False) -> dict:
-    """sim_manual_reset=True simulates a human resetting the DAILY kill switch at the start of the next UTC day (the
-    weekly halt clears itself; the drawdown halt is never reset: trading stops there pending review)."""
+    """sim_manual_reset=True simulates the operator resetting the daily kill switch at the next UTC day.
+
+    The weekly halt and the drawdown halt are never reset here: both stay tripped until a manual reset, and a
+    drawdown halt flattens open positions.
+    """
     cal = SessionCalendar(load_calendar())
     symbols = list(risk_cfg.asset_whitelist)
     bench = risk_cfg.benchmark_symbol
@@ -57,13 +59,13 @@ def run_backtest(settings: Settings, risk_cfg: RiskConfig, client: HyperliquidIn
     j = Journal(db_path)
     broker = PaperBroker(j, specs, risk_cfg.starting_equity_usd, settings.fees["tier"])
     risk = RiskManager(risk_cfg, cal, j)
-    strat = build_strategy(settings.strategy)
-    pm = PMCoordinator(j, settings.pm, specs, strat.name, risk_cfg)
+    strategy_name, specialists = build_specialists(settings, j, cal)
+    pm = PMCoordinator(j, settings.pm, specs, strategy_name, risk_cfg)
     src = HistoricalSource(candles, funding, make_synth(settings, cal))
     eng = Engine(settings=settings, risk_cfg=risk_cfg, calendar=cal, journal=j, broker=broker, risk=risk, pm=pm, source=src,
-                 specialists={"technical": TechnicalSpecialist(strat), "fundamental": FundamentalSpecialist(),
-                              "sentiment": SentimentSpecialist()},
-                 execution=PaperExecutionService(broker, j, lambda: risk.killswitch_tripped))
+                 specialists=specialists,
+                 execution=PaperExecutionService(broker, j, lambda: risk.killswitch_tripped),
+                 lookback=int(settings.run.get("candle_lookback", 200)))
     ref = candles[symbols[0]]
     times = [c.t for c in ref if c.t >= start]
     resets = 0

@@ -1,4 +1,7 @@
-"""hl-trader CLI. PAPER ONLY: there is no live execution path and no key handling anywhere in this program.
+"""hl-trader CLI. PAPER ONLY: there is no live execution path and no broker key anywhere in this program.
+
+The technical analyst may read an optional model API key from the environment variable named in config.
+That key is not a trading credential and is not written to the audit log.
 
   tick              one live paper cycle (real L2 books, paper fills)
   run               loop of ticks
@@ -32,8 +35,7 @@ from .pm import PMCoordinator
 from .risk import RiskManager
 from .sessions import SessionCalendar
 from .sources import LiveSource
-from .specialists import FundamentalSpecialist, SentimentSpecialist, TechnicalSpecialist
-from .strategy import build_strategy
+from .analyst import build_specialists
 from .universe import build_universe
 
 ET_FMT = "%Y-%m-%d %H:%M:%S"
@@ -61,16 +63,16 @@ def build_live(args, record_snapshots: bool = True, shadow_live: bool = False):
     j = Journal(settings.db_path)
     broker = PaperBroker(j, specs, rc.starting_equity_usd, settings.fees["tier"])
     risk = RiskManager(rc, cal, j)
-    strat = build_strategy(settings.strategy)
-    pm = PMCoordinator(j, settings.pm, specs, strat.name, rc)
+    strategy_name, specialists = build_specialists(settings, j, cal)
+    pm = PMCoordinator(j, settings.pm, specs, strategy_name, rc)
     src = LiveSource(client, settings.dex, settings.interval, make_synth(settings, cal))
     queue = ApprovalQueue(j, settings.approvals["expiry_minutes"])
     eng = Engine(settings=settings, risk_cfg=rc, calendar=cal, journal=j, broker=broker, risk=risk, pm=pm, source=src,
-                 specialists={"technical": TechnicalSpecialist(strat), "fundamental": FundamentalSpecialist(),
-                              "sentiment": SentimentSpecialist()},
+                 specialists=specialists,
                  execution=PaperExecutionService(broker, j, lambda: risk.killswitch_tripped),
                  live=LiveExecutionService(queue), shadow_live=shadow_live, record_snapshots=record_snapshots,
-                 snapshot_interval_s=settings.run["snapshot_interval_s"])
+                 snapshot_interval_s=settings.run["snapshot_interval_s"],
+                 lookback=int(settings.run.get("candle_lookback", 200)))
     return eng, settings, rc, client, queue
 
 
@@ -166,7 +168,7 @@ def cmd_backtest(args) -> int:
     path = out_dir / f"bt-{stamp}.json"
     path.write_text(json.dumps(res, indent=2, default=str))
     f = lambda x, d=2: "n/a" if x is None else f"{x:,.{d}f}"
-    print("\n=== BACKTEST (naive EMA-trend baseline; NOT an edge claim) ===")
+    print(f"\n=== BACKTEST ({settings.strategy.get('name')}; not an edge claim) ===")
     print(f"kill-switch policy: {'daily switch auto-reset next UTC day (SIMULATED manual reset x%d)' % res['simulated_daily_resets'] if res['sim_manual_reset'] else 'no reset: stays tripped (as in production)'}")
     print(f"window: {fmt_ts(res['start_ms'])} -> {fmt_ts(res['end_ms'])} ({days}d, 1h bars)")
     print(f"universe: {', '.join(res['symbols'])}")

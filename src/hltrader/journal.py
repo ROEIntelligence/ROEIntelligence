@@ -152,6 +152,25 @@ class Journal:
     def log_event(self, ts: int, kind: str, payload: Any) -> None:
         self.audit(ts, kind, payload)
 
+    def recent_book_snapshots(self, symbol: str, until_ms: int, limit: int = 40) -> list:
+        """Book rows at or before until_ms, oldest first. Used as point-in-time microstructure input."""
+        rows = self.db.execute(
+            "SELECT ts, mid, oracle_px, mark_px, premium, funding, open_interest, levels_json "
+            "FROM book_snapshots WHERE symbol=? AND ts<=? ORDER BY ts DESC LIMIT ?",
+            (symbol, until_ms, limit)).fetchall()
+        out = []
+        for r in reversed(rows):
+            try:
+                levels = json.loads(r["levels_json"]) if r["levels_json"] else {}
+            except json.JSONDecodeError:
+                levels = {}
+            out.append({
+                "time": r["ts"], "mid": r["mid"], "bids": levels.get("bids") or [], "asks": levels.get("asks") or [],
+                "oracle_px": r["oracle_px"], "mark_px": r["mark_px"], "premium": r["premium"],
+                "funding": r["funding"], "open_interest": r["open_interest"], "synthetic": False,
+            })
+        return out
+
     # ---- mutable state --------------------------------------------------------------------
     def kv_get(self, k: str, default: Any = None) -> Any:
         r = self.db.execute("SELECT v FROM kv WHERE k=?", (k,)).fetchone()

@@ -84,6 +84,7 @@ class Settings:
     approvals: dict
     run: dict
     backtest: dict
+    analyst: dict = field(default_factory=dict)
     root: Path = PROJECT_ROOT
 
 
@@ -171,7 +172,8 @@ def load_settings(path: Optional[Path] = None) -> Settings:
     try:
         return Settings(mode="paper", dex=raw["dex"], interval=raw["interval"], db_path=_path(raw["db_path"]),
                         strategy=raw["strategy"], pm=raw["pm"], fees=raw["fees"], api=raw["api"],
-                        approvals=raw["approvals"], run=raw["run"], backtest=raw["backtest"])
+                        approvals=raw["approvals"], run=raw["run"], backtest=raw["backtest"],
+                        analyst=dict(raw.get("analyst") or {}))
     except KeyError as e:
         raise ConfigError(f"settings.yaml missing key {e}") from e
 

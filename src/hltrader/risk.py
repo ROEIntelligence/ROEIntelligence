@@ -4,17 +4,17 @@ Default limits (config/risk.yaml):
   universe  : whitelist + market-class check (single stocks only) + benchmark (xyz:SP500) can never be traded
   sizing    : max risk per trade 1% of equity (distance to the mandatory stop, gap-adjusted near long closures)
   positions : max 25% of equity notional per stock, max 4 open, max 2 per sector, max gross exposure 1.0x equity
-  margin    : isolated, per-position leverage <= meta.maxLeverage, enough free collateral, stop must trigger before the
+  margin    : isolated, per-position leverage <= the market max, enough free collateral, stop must trigger before the
               estimated liquidation price; long-only
-  loss      : daily 3% kill switch (manual reset), weekly 6% halt (clears at next UTC week), 15% drawdown-from-peak full halt
-              (manual reset after review)
+  loss      : daily 3% kill switch (manual reset), weekly 6% halt (manual reset), 15% drawdown-from-peak full halt
+              (manual reset) which also flattens every open position
   closed mkt: no new entries while the external source is closed; weekend gross exposure halved (cap + de-risk plan);
               optional outside-regular-hours cap
   earnings  : flat or half size inside the configured window (calendar is a stub); de-risk plan before the event
   quality   : funding against the position > 30% APR skips the entry; limit orders only, entry limit within 0.3% of mid,
               estimated slippage <= 0.3%, visible depth within the limit >= 10x order size; max 3 new trades per UTC day
-Reduce-only orders (exits, stops, de-risking) are never blocked by the loss halts or any entry rule; they only need a
-valid limit price and to actually reduce the position, so risk can always be taken off.
+Reduce-only orders (exits, stops, de-risking, halt flattening) are never blocked by the loss halts or any entry rule;
+they only need a valid limit price and to actually reduce the position, so risk can always be taken off.
 Every decision is returned with ALL failing reasons; rejections are logged and the caller journals them.
 """
 from __future__ import annotations
@@ -115,8 +115,12 @@ class RiskManager:
             self.j.log_event(now_ms, f"halt_tripped_{name}", self.state["halts"][name])
 
     def update_killswitch(self, equity: float, now_ms: int) -> bool:
-        """Roll day/week baselines, track peak equity, and trip halts. Daily and drawdown halts NEVER clear by
-        themselves (manual reset_killswitch only); the weekly halt clears when a new UTC ISO week begins."""
+        """Roll day/week baselines, track peak equity, and trip halts.
+
+        Daily, weekly, and drawdown halts never clear themselves. A new ISO week does not lift the weekly halt;
+        reset_killswitch is the only way back. While the weekly halt is tripped, its baseline stays put so the
+        reset is what re-bases the week.
+        """
         dt = datetime.fromtimestamp(now_ms / 1000, tz=timezone.utc)
         day = dt.date().isoformat()
         iso = dt.isocalendar()
@@ -125,11 +129,8 @@ class RiskManager:
         if st["day"] != day or st["day_start_equity"] is None:
             st["day"], st["day_start_equity"] = day, equity
         if st["week"] != week or st["week_start_equity"] is None:
-            if st["halts"]["weekly"].get("tripped") and st["week"] is not None:
-                if self.j:
-                    self.j.log_event(now_ms, "halt_cleared_weekly", {"new_week": week})
-                st["halts"]["weekly"] = {"tripped": False, "auto_cleared_ms": now_ms}
-            st["week"], st["week_start_equity"] = week, equity
+            if not (st["halts"]["weekly"].get("tripped") and st["week"] is not None):
+                st["week"], st["week_start_equity"] = week, equity
         if st["peak_equity"] is None or equity > st["peak_equity"]:
             st["peak_equity"] = equity
         h = st["halts"]
@@ -261,7 +262,7 @@ class RiskManager:
                                   "all new risk blocked until manual reset")
         if "weekly" in halts:
             reject("WEEKLY_LOSS_HALT", f"weekly loss halt ({self.state['halts']['weekly'].get('reason')}); "
-                                       "new risk blocked until the next UTC week")
+                                       "new risk blocked until manual reset")
         if "drawdown" in halts:
             reject("DRAWDOWN_HALT", f"full halt pending review ({self.state['halts']['drawdown'].get('reason')}); "
                                     "manual reset required")
@@ -458,4 +459,10 @@ class RiskManager:
                         cuts[s] = cuts.get(s, 0.0) + cut
                         tokens[s] = tokens.get(s, "") + f"wk{trig}"
                         excess -= cut
-        return [(s, c, tokens[s]) for s, c in cuts.items()]
+        # A drawdown halt flattens every open position and stays in force until a manual reset.
+        if self.state["halts"]["drawdown"].get("tripped"):
+            ts = self.state["halts"]["drawdown"].get("ts")
+            for s in pf.open_symbols():
+                cuts[s] = pf.notional(s)
+                tokens[s] = f"ddhalt:{ts}:{pf.sizes.get(s, 0.0):.8f}:{now_ms // 60_000}"
+        return [(s, c, tokens[s]) for s, c in cuts.items() if c > 1e-9]

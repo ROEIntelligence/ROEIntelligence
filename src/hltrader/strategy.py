@@ -91,6 +91,7 @@ class EmaTrend(Strategy):
 
 
 def build_strategy(cfg: dict) -> Strategy:
-    if cfg.get("name") != "ema_trend":
-        raise ValueError(f"unknown strategy {cfg.get('name')!r}")
+    """Build the EMA benchmark. The technical analyst is constructed in analyst.build_specialists."""
+    if cfg.get("name") not in (None, "ema_trend"):
+        raise ValueError(f"unknown EMA strategy {cfg.get('name')!r}; the analyst is not an EmaTrend")
     return EmaTrend(**{k: v for k, v in cfg.items() if k != "name"})

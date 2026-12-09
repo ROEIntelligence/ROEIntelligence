@@ -117,6 +117,36 @@ def test_stop_out_closes_the_position_and_blocks_same_direction_reentry_until_th
     assert eng.j.db.execute("SELECT COUNT(*) c FROM fills WHERE reason='entry'").fetchone()["c"] == 1
 
 
+def test_drawdown_halt_flattens_the_position_and_blocks_reentry():
+    eng, c = make_engine(up(160))
+    eng.cycle(c[SYM][108].t)
+    assert SYM in eng.broker.positions
+    now = c[SYM][109].t
+    eq = eng.broker.equity(eng.src.marks([SYM], now))
+    eng.risk.state["peak_equity"] = eq / 0.84            # 16% above the equity the next cycle will mark
+    eng.risk._persist()
+    rep = eng.cycle(now)
+    assert "drawdown" in eng.risk.halts_tripped()
+    assert SYM not in eng.broker.positions
+    assert any(o["reason"] == "halt_flatten" and o["outcome"] == "filled" for o in rep.orders)
+    eng.cycle(c[SYM][110].t)
+    assert SYM not in eng.broker.positions and "drawdown" in eng.risk.halts_tripped()
+
+
+def test_weekly_halt_blocks_new_risk_without_flattening():
+    eng, c = make_engine(up(160))
+    eng.cycle(c[SYM][108].t)
+    size = eng.broker.positions[SYM].size
+    now = c[SYM][109].t
+    eq = eng.broker.equity(eng.src.marks([SYM], now))
+    eng.risk.state["week_start_equity"] = eq / 0.93      # a bit more than 6% under the week baseline
+    eng.risk._persist()
+    rep = eng.cycle(now)
+    assert "weekly" in eng.risk.halts_tripped()
+    assert eng.broker.positions[SYM].size == pytest.approx(size)
+    assert not any(o["reason"] == "halt_flatten" for o in rep.orders)
+
+
 def test_kill_switch_stops_new_entries_in_the_engine():
     eng, c = make_engine(up(160))
     eng.risk.update_killswitch(2000.0, c[SYM][100].t)

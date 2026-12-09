@@ -19,14 +19,14 @@ max_gross_exposure_x: 1.0            # sum(|notional|) / equity, post-trade
 
 # --- margin and direction ---
 margin_mode: isolated                # per-position isolated margin (loader refuses anything else)
-isolated_leverage: 2.0               # leverage chosen per position; margin = notional / leverage. Must be <= meta.maxLeverage
+isolated_leverage: 2.0               # leverage per position; margin = notional / leverage. Must be <= the market max leverage
 long_only: true
 per_market_max_leverage_override: {}  # e.g. {"xyz:NVDA": 1.5}; effective cap = min(meta.maxLeverage, override)
 
 # --- loss limits (all measured on mark-to-market equity) ---
 daily_loss_kill_pct: 3.0             # vs UTC day-start equity -> kill switch, MANUAL reset only
-weekly_loss_halt_pct: 6.0            # vs UTC ISO-week-start equity -> halt new risk; clears itself at the next week start
-max_drawdown_halt_pct: 15.0          # vs peak equity -> FULL HALT pending review, MANUAL reset only (re-baselines peak)
+weekly_loss_halt_pct: 6.0            # vs UTC ISO-week-start equity -> halt new risk until a manual reset
+max_drawdown_halt_pct: 15.0          # vs peak equity -> full halt until a manual reset, and flatten every open position
 
 # --- trade quality ---
 funding_max_apr_pct: 30.0            # skip an entry if funding charged against the position exceeds this APR

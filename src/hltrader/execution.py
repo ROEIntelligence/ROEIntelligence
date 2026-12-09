@@ -138,5 +138,5 @@ class LiveExecutionService(ExecutionService):
         return self.queue.propose(order, decision, now_ms)
 
     def submit(self, order: ProposedOrder, decision: RiskDecision, book: Book, now_ms: int) -> ExecResult:
-        raise LiveTradingDisabled(f"live trading is disabled in v0 (LIVE_TRADING_ENABLED={LIVE_TRADING_ENABLED}); "
-                                  "orders may only be queued for the operator's approval")
+        raise LiveTradingDisabled(f"live trading is disabled (LIVE_TRADING_ENABLED={LIVE_TRADING_ENABLED}); "
+                                  "orders may only be queued for the operator")

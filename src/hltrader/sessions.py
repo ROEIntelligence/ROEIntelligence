@@ -50,6 +50,7 @@ class SessionCalendar:
         self._eq = cfg.get("equity_24_5", {})
         self._ix = cfg.get("index_23_5", {})
         self._cache: dict = {}
+        self._reopen_cache: dict = {}
 
     # ---- helpers -----------------------------------------------------------------------
     @staticmethod
@@ -137,6 +138,66 @@ class SessionCalendar:
             self._cache.clear()
         self._cache[key] = res
         return res
+
+    def session_state(self, symbol: str, ts_ms: int) -> str:
+        """Label used by the microstructure block. Closed-market and the reopen window are distinct.
+
+        market_open_window: external source has been open for 30 minutes or less (the snap-back
+        after a closure, when an open gap is most likely).
+        external_closed_holiday: a full closure date, or the early-close afternoon.
+        external_closed_weekend: the Friday 20:00 ET to Sunday 20:05 ET equity closure.
+        external_closed_overnight: any other closure (index 17:00-18:00 ET gap, holiday-eve evening).
+        """
+        kind = self.kind_of(symbol)
+        if self.is_external_open(kind, ts_ms):
+            mins = self.minutes_since_reopen(symbol, ts_ms)
+            if mins is not None and mins <= 30:
+                return "market_open_window"
+            return "external_open"
+        d = self._et(ts_ms)
+        ds = d.date().isoformat()
+        if kind == "equity_24_5":
+            if ds in self._eq.get("closed_dates", []):
+                return "external_closed_holiday"
+            ec = self._eq.get("early_close", {}).get(ds)
+            if ec and _hm(ec) <= d.time() < time(20, 0):
+                return "external_closed_holiday"
+        elif ds in self._ix.get("closed_dates", []):
+            return "external_closed_holiday"
+        if d.weekday() == 5 or (d.weekday() == 6 and d.time() < time(20, 5)) or (d.weekday() == 4 and d.time() >= time(20, 0)):
+            return "external_closed_weekend"
+        return "external_closed_overnight"
+
+    def minutes_since_reopen(self, symbol: str, ts_ms: int) -> Optional[float]:
+        """Minutes since the external source last reopened, or None when it is closed.
+
+        Walks backward in 5-minute steps (then 1-minute) so a holiday inside the lookback does not
+        confuse the search. Cached per minute.
+        """
+        kind = self.kind_of(symbol)
+        if not self.is_external_open(kind, ts_ms):
+            return None
+        key = (kind, ts_ms // 60_000)
+        if key in self._reopen_cache:
+            return self._reopen_cache[key]
+        step = 5 * 60_000
+        limit = ts_ms - 10 * 24 * 3_600_000
+        t = ts_ms
+        opened_at = limit
+        while t > limit:
+            prev = t - step
+            if not self.is_external_open(kind, prev):
+                fine = prev
+                while fine < t and not self.is_external_open(kind, fine):
+                    fine += 60_000
+                opened_at = fine
+                break
+            t = prev
+        mins = max(0.0, (ts_ms - opened_at) / 60_000.0)
+        if len(self._reopen_cache) > 20_000:
+            self._reopen_cache.clear()
+        self._reopen_cache[key] = mins
+        return mins
 
     def regime(self, symbol: str, ts_ms: int, lookahead_h: float, long_closure_h: float) -> Regime:
         kind = self.kind_of(symbol)

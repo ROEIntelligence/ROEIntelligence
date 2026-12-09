@@ -90,6 +90,7 @@ class PMCoordinator:
             qty = floor_to_decimals(qty, spec.sz_decimals)
             if qty <= 0:
                 continue
-            orders.append(self.exit_order(symbol, qty, pos > 0, marks[symbol], "derisk",
+            reason = "halt_flatten" if str(token).startswith("ddhalt:") else "derisk"
+            orders.append(self.exit_order(symbol, qty, pos > 0, marks[symbol], reason,
                                           make_key("derisk", symbol, token), now_ms))
         return orders

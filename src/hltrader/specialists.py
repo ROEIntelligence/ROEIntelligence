@@ -1,9 +1,10 @@
 """Specialist layer (agent side of the architecture in /workspace/trading-harness/diagram.mmd).
 
 Specialists have NO broker credentials and NO order tools: they read a data pack and return JSON. Every output goes
-through validate_specialist_output() (the "schema validator" box); invalid outputs are marked as gaps and never reach
-order construction. In v0 only the technical specialist exists, as a deterministic EMA wrapper; fundamental
-(Buffett-lens gate) and sentiment (sanitized X posts) are stubs that return an explicit "not_implemented" gap.
+through validate_specialist_output() (the schema validator); invalid outputs are marked as gaps and never reach
+order construction. The reasoning technical analyst lives in analyst.py and emits this schema. TechnicalSpecialist
+below is the EMA benchmark, which fills only a few sections. Fundamental and sentiment specialists are stubs that
+return an explicit "not_implemented" gap. The fundamental gate interface is reserved and not called.
 
 Technical analyst output follows the CMT curriculum (schema "technical.cmt.v1"): all ten sections are ALWAYS present;
 a section a given implementation cannot fill says status "not_implemented" so consumers see explicit gaps:
@@ -12,7 +13,8 @@ a section a given implementation cannot fill says status "not_implemented" so co
 The same agent also returns a quantitative "microstructure" block (always present, gaps explicit):
   order_flow (L2 order-flow imbalance, book imbalance, depth, spread), premium_funding (funding and book-vs-oracle
   premium, with session state so weekend / market-open behaviour is visible), regime (trending | ranging | high_vol)
-  and vol_forecast (forward volatility estimate for sizing). Interface only in v0: nothing fills these yet.
+  and vol_forecast (forward volatility estimate for sizing). TechnicalAnalyst fills these from point-in-time tools.
+  Sections that lack data say insufficient_data or not_implemented rather than inventing a number.
 """
 from __future__ import annotations
 
@@ -49,6 +51,8 @@ class DataPack:
     perp_context: dict = field(default_factory=dict)         # funding, open interest, premium (metaAndAssetCtxs)
     book_snapshots: Sequence = field(default_factory=tuple)  # recent L2 snapshots recorded by the paper ticks (book_snapshots table)
     session_state: Optional[str] = None                      # from sessions.py: external_open / external_closed_weekend / ...
+    asof_ms: Optional[int] = None                            # decision time; candles with close >= this are ignored
+    minutes_since_reopen: Optional[float] = None
 
 
 # ---- CMT section schema -------------------------------------------------------------------------------------
@@ -251,9 +255,11 @@ class Specialist(ABC):
 
 
 class TechnicalSpecialist(Specialist):
-    """v0: deterministic wrapper around the EMA strategy. Fills moving_averages, volatility and risk; every other CMT
-    section is reported as not_implemented. The full CMT agent (trend/Dow, multi-timeframe, S/R, patterns,
-    momentum/divergence, volume, relative strength vs xyz:SP500, funding/OI) plugs in behind this same schema."""
+    """EMA benchmark wrapper. Fills moving averages, volatility, and the risk block.
+
+    Select it with strategy.name = ema_trend. The default signal source is TechnicalAnalyst in analyst.py,
+    which fills the same schema. This class stays so the moving-average baseline can be run beside it.
+    """
     name = "technical"
 
     def __init__(self, strategy: Strategy):
@@ -283,8 +289,32 @@ class TechnicalSpecialist(Specialist):
                 "microstructure": not_implemented_micro()}
 
 
+@dataclass
+class FundamentalView:
+    """Reserved result of a future filings-only fundamental gate.
+
+    The gate may allow or veto a name. It cannot submit orders or change a risk limit.
+    Nothing in this build produces one; FundamentalSpecialist stays a stub.
+    """
+    symbol: str
+    asof_ms: int
+    allow: bool
+    confidence: float
+    rationale: str
+    sources: list
+
+
+class FundamentalGate(ABC):
+    """Interface for the filings-only fundamental gate. Not called by the engine."""
+    name = "fundamental"
+
+    @abstractmethod
+    def review(self, brief: Brief, pack: DataPack) -> FundamentalView:
+        """Read the fundamental slice only. Must not size an order or loosen a limit."""
+
+
 class FundamentalSpecialist(Specialist):
-    """STUB. Future: Buffett-lens gate using a read-filings-only tool; no broker credentials, no order tools."""
+    """Stub. The filings-only gate, when it exists, implements FundamentalGate.review."""
     name = "fundamental"
 
     def run(self, brief: Brief, pack: DataPack) -> dict:

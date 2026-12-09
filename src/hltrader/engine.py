@@ -59,6 +59,78 @@ class Engine:
         return PortfolioView(self.broker.equity(marks), {s: p.size for s, p in self.broker.positions.items()}, dict(marks),
                              {s: p.margin for s, p in self.broker.positions.items()})
 
+    def _safe_candles(self, symbol: str, n: int, now: int) -> list:
+        try:
+            return self.src.closed_candles(symbol, n, now)
+        except (KeyError, HLError):
+            return []
+
+    def _pack(self, sym: str, candles: list, now: int) -> DataPack:
+        """Closed bars, benchmark bars, and books knowable at `now`. Later snapshots are not included."""
+        bench = []
+        bsym = getattr(self.rc, "benchmark_symbol", "") or ""
+        if bsym and bsym != sym:
+            bench = self._safe_candles(bsym, self.lookback, now)
+        books = []
+        try:
+            books.extend(self.j.recent_book_snapshots(sym, now))
+        except Exception:
+            books = []
+        try:
+            b = self.src.book(sym, now)
+        except HLError:
+            b = None
+        if b is not None and b.time <= now:
+            ctx = {}
+            try:
+                ctx = self.src.market_context(sym) or {}
+            except Exception:
+                ctx = {}
+            try:
+                funding = self.src.current_funding(sym, now)
+            except Exception:
+                funding = None
+
+            def fnum(key):
+                raw = ctx.get(key) if ctx else None
+                try:
+                    return float(raw) if raw is not None else None
+                except (TypeError, ValueError):
+                    return None
+
+            oracle, mark = fnum("oraclePx"), fnum("markPx")
+            mid = b.mid
+            if funding is None:
+                funding = fnum("funding")
+            books.append({
+                "time": b.time, "mid": mid,
+                "bids": [(lv.px, lv.sz) for lv in b.bids], "asks": [(lv.px, lv.sz) for lv in b.asks],
+                "oracle_px": oracle, "mark_px": mark, "funding": funding,
+                "open_interest": fnum("openInterest"),
+                "premium": ((mid - oracle) / oracle) if oracle else None,
+                "synthetic": bool(b.synthetic),
+            })
+        by_t = {}
+        for snap in books:
+            ts = snap.get("time")
+            if ts is not None and ts <= now:
+                by_t[ts] = snap
+        books = [by_t[t] for t in sorted(by_t)]
+        perp = {}
+        if books:
+            last = books[-1]
+            for src_key, dst_key in (("funding", "funding_rate_1h"), ("open_interest", "open_interest"),
+                                     ("premium", "premium"), ("oracle_px", "oracle_px"), ("mark_px", "mark_px")):
+                if last.get(src_key) is not None:
+                    perp[dst_key] = last[src_key]
+        try:
+            state = self.cal.session_state(sym, now)
+            mins = self.cal.minutes_since_reopen(sym, now)
+        except Exception:
+            state, mins = None, None
+        return DataPack(sym, candles, benchmark_candles=bench or None, perp_context=perp, book_snapshots=books,
+                        session_state=state, asof_ms=now, minutes_since_reopen=mins)
+
     def _process(self, o: ProposedOrder, now: int, marks: dict, rep: CycleReport, book=None) -> None:
         def note(outcome: str, detail: str) -> None:
             rep.orders.append({"symbol": o.symbol, "side": o.side, "size": o.size, "reason": o.reason,
@@ -115,7 +187,8 @@ class Engine:
             self.j.kv_set(f"funding_cursor:{sym}", cursor)
         self._sweep(now, marks, rep)
         self.risk.update_killswitch(self.broker.equity(marks), now)
-        plan = self.risk.derisk_plan(self._view(marks), now) if trade else []
+        # De-risk and halt-flatten run even when new entries are disabled: taking risk off is not a new trade.
+        plan = self.risk.derisk_plan(self._view(marks), now)
         for o in self.pm.derisk_orders(plan, {s: p.size for s, p in self.broker.positions.items()}, marks, now):
             self._process(o, now, marks, rep)
         if trade:
@@ -179,7 +252,7 @@ class Engine:
         if not candles:
             rep.signals.append(f"{sym}: no candles")
             return
-        brief, pack = Brief(sym), DataPack(sym, candles)
+        brief, pack = Brief(sym), self._pack(sym, candles, now)
         vr_tech = None
         new_bar = self.j.kv_get(f"sigseen:{sym}") != candles[-1].T
         for name, spec in self.specialists.items():
@@ -203,8 +276,10 @@ class Engine:
         rep.signals.append(f"{sym}: {sig.direction} stop={stop_txt} conf={sig.confidence:.2f} | {sig.rationale}")
         pos = self.broker.positions.get(sym)
         book = self.src.book(sym, now)
+        from .analyst import advisory_size_multiplier
         orders = self.pm.propose(sym, sig, pos.size if pos else 0.0, self.broker.equity(marks), book.mid, now,
-                                 size_mult=self.risk.size_multiplier(sym, now), gap_extra=self.risk.gap_extra(sym, now, book.mid))
+                                 size_mult=self.risk.size_multiplier(sym, now) * advisory_size_multiplier(sig.raw),
+                                 gap_extra=self.risk.gap_extra(sym, now, book.mid))
         for o in orders:
             self._process(o, now, marks, rep, book=None if o.reduce_only else book)
             if o.reduce_only and len(orders) > 1:

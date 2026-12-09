@@ -5,12 +5,24 @@ interval: 1h
 db_path: data/paper.sqlite
 
 strategy:
-  name: ema_trend
-  fast: 20
+  name: technical_analyst             # technical_analyst (default) or ema_trend (moving-average benchmark)
+  fast: 20                            # used only by ema_trend
   slow: 50
   atr_period: 14
   atr_stop_mult: 2.0
   allow_short: false                  # long-only; the Risk Manager enforces it independently
+
+# Model for the technical analyst. provider=mock is deterministic and makes no network call.
+# openai_compatible and anthropic read the key from the named environment variable and post to base_url.
+# Leave base_url empty unless a live provider is selected. The key is never written into the audit log.
+analyst:
+  provider: mock
+  model: mock-deterministic
+  base_url: ""
+  api_key_env: HL_TRADER_LLM_API_KEY
+  timeout_s: 45
+  temperature: 0
+  max_tool_rounds: 4
 
 pm:                                   # PM sizing is a proposal; the Risk Manager still enforces every limit independently
   target_risk_pct: 1.0                # % of equity risked at the stop; the 25%-of-equity position cap usually binds first
@@ -30,6 +42,7 @@ approvals:
 run:
   loop_seconds: 60
   snapshot_interval_s: 300            # L2/premium dataset recording cadence during paper ticks
+  candle_lookback: 720                # closed 1h bars the analyst may see (about 30 days)
 
 backtest:
   days: 90

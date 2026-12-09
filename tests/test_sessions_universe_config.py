@@ -33,6 +33,18 @@ def test_weekend_is_a_long_closure_and_detected_ahead_of_time(cal):
     assert cal.next_closure("equity_24_5", utc("2026-12-09T15:00:00"), 4) is None
 
 
+def test_session_state_labels_weekend_holiday_reopen_and_index_gap(cal):
+    assert cal.session_state("xyz:NVDA", utc("2026-12-09T15:00:00")) == "external_open"
+    assert cal.session_state("xyz:NVDA", utc("2026-12-13T12:00:00")) == "external_closed_weekend"
+    assert cal.session_state("xyz:NVDA", utc("2026-12-12T01:01:00")) == "external_closed_weekend"   # Fri 20:01 ET
+    assert cal.session_state("xyz:NVDA", utc("2026-12-25T17:00:00")) == "external_closed_holiday"
+    assert cal.session_state("xyz:NVDA", utc("2026-12-14T01:06:00")) == "market_open_window"        # Sun 20:06 ET
+    assert cal.minutes_since_reopen("xyz:NVDA", utc("2026-12-14T01:06:00")) <= 30
+    # index daily gap 17:00-18:00 ET; the equity perp is still open
+    assert cal.session_state("xyz:SP500", utc("2026-12-09T22:30:00")) == "external_closed_overnight"
+    assert cal.session_state("xyz:NVDA", utc("2026-12-09T22:30:00")) == "external_open"
+
+
 def test_calendar_coverage(cal):
     assert cal.covers(utc("2026-12-31T12:00:00")) and not cal.covers(utc("2027-01-05T12:00:00"))
 
@@ -99,8 +111,13 @@ def test_defaults_are_the_approved_ones():
         30.0, 0.3, 10.0, 3, True)
     assert r.sessions.block_new_entries_when_external_closed and r.sessions.weekend_exposure_factor == 0.5
     assert r.earnings.policy == "half_size"
+    assert r.isolated_leverage == 2.0 and r.exit_max_slippage_pct == 1.0
+    excluded = load_universe_cfg()["filter"]["exclude_symbols"]
+    for sym in ("xyz:CRCL", "xyz:COIN", "xyz:IREN", "xyz:ANT", "xyz:SPCX", "xyz:CBRS", "xyz:QNT", "xyz:SKHY"):
+        assert sym in excluded
     s = load_settings()
     assert s.approvals["expiry_minutes"] == 15 and s.strategy["allow_short"] is False and s.mode == "paper"
+    assert s.strategy["name"] == "technical_analyst" and s.analyst["provider"] == "mock"
 
 
 @pytest.mark.parametrize("field,value", [("require_stop_loss", False), ("margin_mode", "cross"), ("limit_only", False)])

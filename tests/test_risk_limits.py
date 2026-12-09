@@ -155,7 +155,7 @@ def test_reset_killswitch_requires_reason_and_rebaselines(risk):
     assert not risk.killswitch_tripped
 
 
-def test_weekly_loss_halt_at_6_percent_clears_next_week(risk):
+def test_weekly_loss_halt_at_6_percent_needs_a_manual_reset(risk):
     mon, tue, wed = utc("2026-12-07T10:00:00"), utc("2026-12-08T10:00:00"), utc("2026-12-09T10:00:00")
     risk.update_killswitch(2000.0, mon)
     risk.update_killswitch(1960.0, mon + 3600_000)       # -2.0% day, -2.0% week
@@ -167,7 +167,12 @@ def test_weekly_loss_halt_at_6_percent_clears_next_week(risk):
     assert risk.halts_tripped() == ["weekly"]
     d = risk.evaluate(order(), ctx(equity=1880.0, now=wed + 3600_000))
     assert "WEEKLY_LOSS_HALT" in codes(d)
-    risk.update_killswitch(1880.0, utc("2026-12-14T10:00:00"))              # next ISO week
+    nxt = utc("2026-12-16T15:00:00")                     # next ISO week, midweek
+    risk.update_killswitch(1880.0, nxt)
+    assert risk.halts_tripped() == ["weekly"]           # does not clear itself on the week boundary
+    from hltrader.risk import PortfolioView
+    assert risk.derisk_plan(PortfolioView(1880.0, {SYM: 1.0}, {SYM: 100.0}), nxt) == []
+    assert risk.reset_killswitch(nxt, 1880.0, "weekly loss reviewed", "weekly") == ["weekly"]
     assert risk.halts_tripped() == []
 
 
@@ -185,6 +190,28 @@ def test_drawdown_from_peak_halts_everything_until_manual_reset(risk):
     risk.reset_killswitch(d1 + 5, 2040.0, "post-mortem done", "drawdown")
     assert "drawdown" not in risk.halts_tripped()
     assert risk.state["peak_equity"] == 2040.0
+
+
+def test_drawdown_halt_flattens_every_open_position(risk):
+    from hltrader.risk import PortfolioView
+    now = utc("2026-12-09T15:00:00")
+    risk.update_killswitch(2000.0, now)
+    risk.update_killswitch(2400.0, now + 1000)
+    risk.update_killswitch(2040.0, now + 2000)            # 15% under the peak
+    assert "drawdown" in risk.halts_tripped()
+    pf = PortfolioView(2040.0, {"xyz:NVDA": 2.0, "xyz:MU": 1.5, "xyz:GOOGL": 1.0},
+                       {"xyz:NVDA": 100.0, "xyz:MU": 100.0, "xyz:GOOGL": 80.0})
+    plan = risk.derisk_plan(pf, now + 2000)
+    assert {s for s, _, _ in plan} == {"xyz:NVDA", "xyz:MU", "xyz:GOOGL"}
+    by = {s: c for s, c, tok in plan}
+    assert by["xyz:NVDA"] == pytest.approx(200.0) and by["xyz:MU"] == pytest.approx(150.0)
+    assert by["xyz:GOOGL"] == pytest.approx(80.0)
+    assert all(str(tok).startswith("ddhalt:") for _, _, tok in plan)
+    # still a full halt after the plan is issued
+    assert "DRAWDOWN_HALT" in codes(risk.evaluate(order(), ctx(equity=2040.0, now=now + 2000)))
+    later = utc("2026-12-20T15:00:00")
+    risk.update_killswitch(3000.0, later)
+    assert "drawdown" in risk.halts_tripped()
 
 
 def test_max_three_new_trades_per_day(risk):

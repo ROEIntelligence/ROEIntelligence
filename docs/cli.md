@@ -1,6 +1,6 @@
 # Command-line reference
 
-Install puts `hl-trader` on the path. Every command accepts `--settings`, `--risk`, and `-v` (more log lines on the terminal). Logs also go to `data/logs/hltrader.log`, which is git-ignored.
+HL-trader's command is `hl-trader` (lowercase). Install puts that command on the path. Every command accepts `--settings`, `--risk`, and `-v` (more log lines on the terminal). Logs also go to `data/logs/hltrader.log`, which is git-ignored. The Python package is imported as `hltrader`.
 
 There is no approve command.
 

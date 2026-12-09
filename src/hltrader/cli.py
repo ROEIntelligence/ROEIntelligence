@@ -1,4 +1,6 @@
-"""hl-trader CLI. PAPER ONLY: there is no live execution path and no broker key anywhere in this program.
+"""HL-trader command line. PAPER ONLY: there is no live execution path and no broker key anywhere in this program.
+
+The command itself is hl-trader. The Python package is hltrader.
 
 The technical analyst may read an optional model API key from the environment variable named in config.
 That key is not a trading credential and is not written to the audit log.
@@ -256,7 +258,7 @@ def cmd_verify(args) -> int:
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(prog="hl-trader", description="Paper-only Hyperliquid stock-perp trading harness")
+    ap = argparse.ArgumentParser(prog="hl-trader", description="HL-trader: paper-only Hyperliquid stock-perp trading harness")
     ap.add_argument("--settings", default=None)
     ap.add_argument("--risk", default=None)
     ap.add_argument("-v", "--verbose-log", action="store_true")

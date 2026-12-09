@@ -1,6 +1,6 @@
 # Setup, tests, and continuous integration
 
-Requires Python 3.11 or newer.
+HL-trader needs Python 3.11 or newer. The distribution name you install is `hl-trader`. After install, import the package as `hltrader` and run the command `hl-trader`.
 
 ```bash
 python3 -m venv .venv

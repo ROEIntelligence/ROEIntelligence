@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "hl-trader"
 version = "0.1.0"
-description = "Paper-only trading harness for Hyperliquid HIP-3 stock/index perps (v0). No live trading, no keys, no signing."
+description = "HL-trader: paper-only trading harness for Hyperliquid HIP-3 stock and index perpetuals. No live trading, no keys, no signing."
 requires-python = ">=3.11"
 dependencies = ["requests>=2.31", "pyyaml>=6.0"]
 

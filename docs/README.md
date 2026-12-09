@@ -1,6 +1,6 @@
-# Documentation
+# HL-trader documentation
 
-The overview and the diagrams are in the [project README](../README.md). These pages are the detail.
+The overview and the diagrams are in the [project README](../README.md). These pages are the detail. The project name is HL-trader. The terminal command is `hl-trader`, and the Python import is `hltrader`.
 
 | Page | What it covers |
 |---|---|

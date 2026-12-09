@@ -1,4 +1,6 @@
-# hl-trader
+# HL-trader
+
+The project name is **HL-trader**. The installable distribution and the terminal command stay lowercase (`hl-trader`), and the Python package is imported as `hltrader`.
 
 ## How it works, in plain English
 

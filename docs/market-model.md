@@ -2,7 +2,7 @@
 
 ## Fees
 
-The paper broker charges taker fees only. Resting (maker) orders are not simulated, because queue position is not knowable from the public book. Rates are the HIP-3 (Hyperliquid Improvement Proposal 3) tier-0 schedule, cited in `fees.py`:
+The paper broker charges taker fees only. Resting (maker) orders are not simulated, because queue position is not knowable from the public book. Rates are the [HIP-3 (Hyperliquid Improvement Proposal 3) tier-0 schedule](https://docs.trade.xyz/perpetuals/mechanics/fees), cited in `fees.py`. Validator-operated perpetuals are half of that, on [Hyperliquid's fees page](https://hyperliquid.gitbook.io/hyperliquid-docs/trading/fees):
 
 | Mode | Taker | Maker (not simulated) |
 |---|---|---|
@@ -13,11 +13,11 @@ Growth mode applies when the market's metadata says it is enabled. The checked-i
 
 ## Funding
 
-Funding is hourly. The payment is `-size * price * rate`. A positive rate means longs pay shorts. Backtests use `fundingHistory`. Paper ticks use the live funding field. The cursor in the journal avoids applying the same hour twice.
+Funding is hourly, as described on [Hyperliquid's funding page](https://hyperliquid.gitbook.io/hyperliquid-docs/trading/funding). The payment is `-size * price * rate`. A positive rate means longs pay shorts. Backtests use `fundingHistory`. Paper ticks use the live funding field. The cursor in the journal avoids applying the same hour twice. The xyz deployment can set its own funding multiplier; this paper account uses the rate the info endpoint returns for each market.
 
 ## Isolated margin and liquidation
 
-Margin posted is notional divided by leverage (default 2). The estimated liquidation price is:
+Margin posted is notional divided by leverage (default 2). [Margining](https://hyperliquid.gitbook.io/hyperliquid-docs/trading/margining) sets maintenance margin to half of initial margin at maximum leverage, and [liquidations](https://hyperliquid.gitbook.io/hyperliquid-docs/trading/liquidations) use the mark price. The estimated liquidation price in this program is:
 
 ```
 entry * (1 -/+ (1/leverage - 1/(2*maxLeverage)))
@@ -29,7 +29,7 @@ Not modeled: auto-deleveraging, partial liquidations, margin top-ups, and the im
 
 ## Sessions and gaps
 
-`sessions.py` plus `config/calendar.yaml`. The perpetual itself trades all week. Its oracle follows an external price only while the underlying venue is open.
+`sessions.py` plus `config/calendar.yaml`. The perpetual itself trades all week. Its [oracle](https://docs.trade.xyz/perpetuals/mechanics/oracle-price) follows an [external price](https://docs.trade.xyz/perpetuals/mechanics/external-price) only while the underlying venue is open. When that venue is closed, the oracle moves on an internal average and the mark is capped by [discovery bounds](https://docs.trade.xyz/perpetuals/mechanics/discovery-bounds). Session hours for U.S. stocks are on the [U.S. stock markets](https://docs.trade.xyz/perpetuals/markets/stocks/us) page, and holiday dates are on [holiday closures](https://docs.trade.xyz/perpetuals/specifications-and-schedules/holiday-closures). Per-market numbers are in the [specification index](https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index).
 
 Equity names (`equity_24_5`): Sunday 20:05 Eastern Time (ET) through Friday 20:00 ET, with holidays and early closes. The calendar is valid through 2026-12-31. After that, new risk is refused (`CALENDAR_STALE`).
 

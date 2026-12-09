@@ -122,7 +122,7 @@ Short definitions for terms used below. The first time an abbreviation appears i
 
 ## Purpose and current stage
 
-This is a paper-only harness for Hyperliquid Improvement Proposal 3 (HIP-3) stock perpetuals on the `xyz` builder exchange, for example `xyz:NVDA`. It proposes trades. It does not send them.
+This is a paper-only harness for [Hyperliquid Improvement Proposal 3 (HIP-3)](https://hyperliquid.gitbook.io/hyperliquid-docs/hyperliquid-improvement-proposals-hips/hip-3-builder-deployed-perpetuals) stock perpetuals on the `xyz` builder exchange, for example `xyz:NVDA`. It proposes trades. It does not send them.
 
 The stage that exists today is paper trading: real public prices and books, simulated fills, play-money equity. The next stage, not built, is a testnet adapter with the same decision code and still no mainnet key. The stage after that, also not built, is small real money in a separate process, with a trade-only key and the human approver on every live order. See [docs/roadmap.md](docs/roadmap.md).
 
@@ -281,7 +281,7 @@ The canonical table, with the reason for each number. Halt mechanics are in [doc
 
 ## Fees, funding, and the closed market
 
-Taker fees only: 0.090% standard, or 0.0090% in growth mode, at tier 0. Funding is hourly, `payment = -size * price * rate`. Isolated margin floors a loss at the cash posted for that position. Weekends and long holidays block new entries, halve gross exposure, and widen the assumed gap by 5% of price. Detail: [docs/market-model.md](docs/market-model.md).
+Taker fees only: 0.090% standard, or 0.0090% in growth mode, at tier 0, from the [xyz fee schedule](https://docs.trade.xyz/perpetuals/mechanics/fees). Funding is hourly, `payment = -size * price * rate`, as on [Hyperliquid's funding page](https://hyperliquid.gitbook.io/hyperliquid-docs/trading/funding). Isolated margin floors a loss at the cash posted for that position ([margining](https://hyperliquid.gitbook.io/hyperliquid-docs/trading/margining), [liquidations](https://hyperliquid.gitbook.io/hyperliquid-docs/trading/liquidations)). Weekends and long holidays block new entries, halve gross exposure, and widen the assumed gap by 5% of price. While the external market is closed, the [oracle](https://docs.trade.xyz/perpetuals/mechanics/oracle-price) follows an internal price and the mark is held by [discovery bounds](https://docs.trade.xyz/perpetuals/mechanics/discovery-bounds). Detail: [docs/market-model.md](docs/market-model.md).
 
 ## Backtests
 
@@ -305,3 +305,29 @@ hl-trader tick
 ```
 
 `pytest` needs no key and no network. The workflow `.github/workflows/pytest.yml` runs that suite on every push and pull request.
+
+## References
+
+Checked against the live docs on 2026-12-09. Pages that did not resolve are not listed. The fee and funding citations in `fees.py`, `marketdata.py`, `broker.py`, and `config/calendar.yaml` are unchanged.
+
+### Hyperliquid
+
+- [Documentation home](https://hyperliquid.gitbook.io/hyperliquid-docs)
+- [Info endpoint](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/info-endpoint), the only Hyperliquid address this program calls
+- [Perpetuals info requests](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/info-endpoint/perpetuals), including `meta`, `candleSnapshot`, and `fundingHistory`
+- [Rate limits and user limits](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/rate-limits-and-user-limits)
+- [HIP-3: builder-deployed perpetuals](https://hyperliquid.gitbook.io/hyperliquid-docs/hyperliquid-improvement-proposals-hips/hip-3-builder-deployed-perpetuals)
+- [Fees](https://hyperliquid.gitbook.io/hyperliquid-docs/trading/fees), the validator-operated schedule that HIP-3 doubles
+- [Funding](https://hyperliquid.gitbook.io/hyperliquid-docs/trading/funding)
+- [Margining](https://hyperliquid.gitbook.io/hyperliquid-docs/trading/margining)
+- [Liquidations](https://hyperliquid.gitbook.io/hyperliquid-docs/trading/liquidations)
+
+### trade.xyz (`xyz` dex)
+
+- [Fee tiers for HIP-3 markets](https://docs.trade.xyz/perpetuals/mechanics/fees). The same page is also served at `https://docs.trade.xyz/perp-mechanics/fees`, which is the URL cited in `fees.py`.
+- [Specification index](https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index), contract specs for active markets
+- [U.S. stock markets](https://docs.trade.xyz/perpetuals/markets/stocks/us), including the Sunday 20:05 ET to Friday 20:00 ET external session
+- [Holiday closures](https://docs.trade.xyz/perpetuals/specifications-and-schedules/holiday-closures)
+- [Oracle price](https://docs.trade.xyz/perpetuals/mechanics/oracle-price), external price while the underlying market is open and the internal price when it is closed
+- [External price](https://docs.trade.xyz/perpetuals/mechanics/external-price), which stays at the last external close while the oracle moves internally
+- [Discovery bounds](https://docs.trade.xyz/perpetuals/mechanics/discovery-bounds). The same page is also served at `https://docs.trade.xyz/perp-mechanics/discovery-bounds`, which is the URL cited in `config/calendar.yaml`.

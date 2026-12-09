@@ -2,7 +2,7 @@
 
 The tradable set is single-stock perpetual futures on listed operating companies. That is the set a long-term value check can actually underwrite from filings: a real business, not a basket, a commodity, a currency, or a token. The check itself is not built yet. The filter already refuses everything else.
 
-`config/universe.yaml` holds the class table and the sector map. `hl-trader universe` pulls live metadata and applies a fail-closed filter:
+`config/universe.yaml` holds the class table and the sector map. Market classes and sessions follow the [xyz specification index](https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index) and the [U.S. stock markets](https://docs.trade.xyz/perpetuals/markets/stocks/us) page. `hl-trader universe` pulls live metadata and applies a fail-closed filter:
 
 - Market class `single_stock`.
 - Listing `US` (United States).

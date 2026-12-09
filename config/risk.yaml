@@ -1,31 +1,58 @@
-# Risk limits. Enforced in code by hltrader.risk.RiskManager; every order passes through it. Edit with care:
+# Default risk limits. Enforced in code by hltrader.risk.RiskManager; every order passes through it.
 # The Risk Manager is plain code, never an LLM. Loosening a limit is a configuration change, not a model decision.
-starting_equity_usd: 10000
+starting_equity_usd: 2000
 
-# Tradable universe: HIP-3 "xyz" stock and index perps (crypto markets are out of scope and are NOT whitelisted).
-# Chosen from live metaAndAssetCtxs on 2026-12-09: highest 24h notional volume among single-stock/index perps that
-# are cross-margin capable (not onlyIsolated/noCross), not leveraged-ETF/commodity/crypto-linked.
-asset_whitelist: ["xyz:XYZ100", "xyz:SP500", "xyz:NVDA", "xyz:TSLA", "xyz:GOOGL", "xyz:META"]
+# Tradable universe = output of the live-API universe filter (config/universe.yaml): US-listed single-stock perps only.
+# Generate/refresh with:  hl-trader universe --write   (never edit by hand without reviewing the exclusions)
+asset_whitelist_file: config/whitelist.yaml
 
-max_position_notional_usd: 5000      # per market, post-trade
-max_order_notional_usd: 4000         # per single order
-max_gross_leverage: 2.0              # sum(|notional|) / equity, post-trade
-max_risk_per_trade_pct: 1.0          # % of equity lost if the stop fills at the stop (gap-adjusted, see sessions)
+# --- sizing ---
+max_risk_per_trade_pct: 1.0          # % of equity lost if the stop fills at the stop (gap-adjusted near long closures)
 require_stop_loss: true              # MANDATORY; the loader refuses false
-daily_loss_kill_pct: 3.0             # % of day-start (UTC) equity; trips a persistent kill switch -> manual reset only
-# Per-market leverage caps come from meta.maxLeverage (e.g. NVDA 10x, TSLA 20x, SP500 50x). Optionally tighten here:
-per_market_max_leverage_override: {}  # e.g. {"xyz:NVDA": 1.5}; effective cap = min(meta, override)
 
-# Market-quality guards (new risk only; exits are never blocked by these)
+# --- position limits ---
+max_position_pct_equity: 25          # max notional per stock, post-trade
+max_order_pct_equity: 25             # max notional per order
+max_open_positions: 4
+max_positions_per_sector: 2          # sector map lives in config/universe.yaml (unmapped sector => not tradable)
+max_gross_exposure_x: 1.0            # sum(|notional|) / equity, post-trade
+
+# --- margin and direction ---
+margin_mode: isolated                # per-position isolated margin (loader refuses anything else)
+isolated_leverage: 2.0               # leverage chosen per position; margin = notional / leverage. Must be <= meta.maxLeverage
+long_only: true
+per_market_max_leverage_override: {}  # e.g. {"xyz:NVDA": 1.5}; effective cap = min(meta.maxLeverage, override)
+
+# --- loss limits (all measured on mark-to-market equity) ---
+daily_loss_kill_pct: 3.0             # vs UTC day-start equity -> kill switch, MANUAL reset only
+weekly_loss_halt_pct: 6.0            # vs UTC ISO-week-start equity -> halt new risk; clears itself at the next week start
+max_drawdown_halt_pct: 15.0          # vs peak equity -> FULL HALT pending review, MANUAL reset only (re-baselines peak)
+
+# --- trade quality ---
+funding_max_apr_pct: 30.0            # skip an entry if funding charged against the position exceeds this APR
+max_new_trades_per_day: 3            # new entries per UTC day (exits/stops never count or block)
+
+# --- orders: limit orders only ---
+limit_only: true                     # every order needs a limit price; the paper venue only simulates marketable (IOC-style) limits
+max_slippage_pct: 0.3                # entries: limit price at most this far from the reference mid; est. book-walk slippage must also be <= this
+exit_max_slippage_pct: 1.0           # exits, stops, and de-risk limits may sit this far through the reference so a protective order can fill
+min_depth_multiple: 10               # visible book depth within the limit price must be >= this multiple of the order size
 max_book_age_ms: 20000
-max_est_slippage_bps: 30
 
+# --- earnings (calendar is a STUB: config/earnings.yaml is empty until populated) ---
+earnings:
+  policy: half_size                  # half_size | flat  (applies while an earnings event is inside the window)
+  lookahead_hours: 36                # window ahead of an event in which the policy applies to new entries
+  derisk_lead_minutes: 60            # held positions are cut to the policy level this long before the event
+  calendar_file: config/earnings.yaml
+
+# --- closed-market rules ---
 sessions:
-  block_new_entries_when_external_closed: true     # no NEW risk while the oracle runs on internal pricing
-  lookahead_hours: 4                               # window before a closure in which closure caps apply
+  block_new_entries_when_external_closed: true     # no NEW risk while the underlying exchange/external price is closed
+  lookahead_hours: 4                               # window before a closure in which closure rules apply
   long_closure_min_hours: 24                       # "weekend/holiday" = closure of at least this length
-  max_gross_exposure_over_weekend_pct_equity: 50   # null disables. Total gross notional allowed into/through a long closure
-  max_gross_exposure_outside_rth_pct_equity: null  # null disables. Total gross allowed while outside 09:30-16:00 ET Mon-Fri
+  weekend_exposure_factor: 0.5                     # halve exposure over weekends: gross cap = factor * max_gross_exposure_x * equity
+  max_gross_exposure_outside_rth_pct_equity: null  # null disables; optional cap while outside 09:30-16:00 ET Mon-Fri
   assumed_gap_pct_over_closure: 5.0                # added to stop distance in the risk-per-trade check when a long closure is active/near
   derisk_lead_minutes: 60                          # PM trims to the weekend cap this long before a long closure starts
   fail_closed_if_calendar_stale: true              # no new risk once calendar.yaml no longer covers today

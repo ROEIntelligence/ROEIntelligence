@@ -84,6 +84,8 @@ class ProposedOrder:
     idempotency_key: str
     created_ms: int
     strategy: str = ""
+    limit_price: Optional[float] = None   # LIMIT ORDERS ONLY: a marketable (IOC-style) limit; None is rejected by risk
+    leverage: Optional[float] = None      # isolated-margin leverage for entries (None -> risk config default)
 
     @property
     def notional(self) -> float:
@@ -124,6 +126,7 @@ class Fill:
     realized_pnl: float = 0.0
     fee_rate: float = 0.0
     synthetic_book: bool = False
+    limit_price: Optional[float] = None
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -137,6 +140,9 @@ class Position:
     stop_loss: Optional[float]
     opened_ms: int
     swept_through_ms: int = 0       # stop sweep has covered bars with t < this
+    margin: float = 0.0             # isolated margin posted for this position (USDC)
+    liq_px: Optional[float] = None  # estimated isolated liquidation price
+    leverage: float = 1.0
 
     @property
     def direction(self) -> str:

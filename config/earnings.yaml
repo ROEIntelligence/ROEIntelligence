@@ -1,0 +1,6 @@
+# EARNINGS CALENDAR STUB. Empty on purpose: no earnings data source is wired in v0, so the earnings rules are inert
+# until this is populated (by hand or by a future data feed). Times are UTC ISO-8601; use the actual report time.
+# Example (illustrative only, NOT real dates):
+# events:
+#   "xyz:NVDA": ["2027-02-25T21:20:00Z"]
+events: {}

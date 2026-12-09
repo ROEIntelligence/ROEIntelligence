@@ -10,13 +10,9 @@
 # The perp itself keeps trading 24/7 (Hyperliquid 1h candles exist for every hour of the weekend).
 # Early-close and overnight-session handling below is a documented APPROXIMATION of the published tables.
 valid_through: "2026-12-31"
-markets:            # symbol -> session class
-  "xyz:XYZ100": index_23_5
-  "xyz:SP500": index_23_5
-  "xyz:NVDA": equity_24_5
-  "xyz:TSLA": equity_24_5
-  "xyz:GOOGL": equity_24_5
-  "xyz:META": equity_24_5
+markets:            # symbol -> session class (anything not listed is equity_24_5, the class of every tradable single stock)
+  "xyz:XYZ100": index_23_5   # benchmark/reference only, never traded
+  "xyz:SP500": index_23_5    # benchmark only, never traded
 rth:                # US cash session, ET (Mon-Fri), used for the optional outside-RTH cap
   open: "09:30"
   close: "16:00"

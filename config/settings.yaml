@@ -10,11 +10,10 @@ strategy:
   slow: 50
   atr_period: 14
   atr_stop_mult: 2.0
-  allow_short: true
+  allow_short: false                  # long-only; the Risk Manager enforces it independently
 
 pm:                                   # PM sizing is a proposal; the Risk Manager still enforces every limit independently
-  target_risk_pct: 0.5                # % of equity risked per trade at the stop (below the 1% hard limit)
-  max_order_notional_pct_equity: 35
+  target_risk_pct: 1.0                # % of equity risked at the stop; the 25%-of-equity position cap usually binds first
   min_order_notional_usd: 10
 
 fees:
@@ -26,14 +25,15 @@ api:
   max_retries: 4
 
 approvals:
-  expiry_minutes: 15                  # pending live proposals expire after this
+  expiry_minutes: 15                  # a pending live proposal expires after this and cannot be approved late
 
 run:
   loop_seconds: 60
+  snapshot_interval_s: 300            # L2/premium dataset recording cadence during paper ticks
 
 backtest:
   days: 90
-  warmup_bars: 100
+  warmup_bars: 200
   # The API has no historical L2 books, so backtests use an ASSUMED synthetic book around the bar open.
   # Calibrated conservatively against one live snapshot (2026-12-09): measured full spreads 0.35-1.07 bps.
   half_spread_bps: 0.5

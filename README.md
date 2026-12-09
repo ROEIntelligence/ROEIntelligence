@@ -44,6 +44,8 @@ Short definitions for terms used below. The first time an abbreviation appears i
 
 **Artificial intelligence (AI).** A model that writes an interpretation. Used only for the chart reader's judgment, never for the safety limits.
 
+**Large language model (LLM).** The optional model behind the chart reader. It interprets measurements the code already computed. It cannot change a risk limit or send an order. The default build does not call one.
+
 **Average true range (ATR).** A measure of how far price typically moves. Stops are placed at least this far from the current price.
 
 **Backtest.** Replaying old prices through the same decision code, to see what it would have done. Not a promise about the future.
@@ -116,200 +118,188 @@ Short definitions for terms used below. The first time an abbreviation appears i
 
 **Coordinated Universal Time (UTC).** The clock used for the daily and weekly loss windows. An International Organization for Standardization (ISO) week is the Monday-start week in that calendar.
 
-Paper-only trading harness for Hyperliquid Improvement Proposal 3 (HIP-3) stock perpetuals on the `xyz` builder exchange (for example `xyz:NVDA`).
+## Purpose and current stage
 
-> **Paper only.** There is no private key, no wallet, no signing, and no code path that posts to Hyperliquid's `/exchange` endpoint.
-> `hltrader.LIVE_TRADING_ENABLED` is `False`, the config loader refuses `mode: live`, and tests scan the source for signing, key, and exchange code.
-> A future live order must pass the Risk Manager and wait in the approval queue as `PENDING_APPROVAL`. It expires after 15 minutes. There is no command that approves an order. `LiveExecutionService.submit` always raises.
+This is a paper-only harness for Hyperliquid Improvement Proposal 3 (HIP-3) stock perpetuals on the `xyz` builder exchange, for example `xyz:NVDA`. It proposes trades. It does not send them.
+
+The stage that exists today is paper trading: real public prices and books, simulated fills, play-money equity. The next stage, not built, is a testnet adapter with the same decision code and still no mainnet key. The stage after that, also not built, is small real money in a separate process, with a trade-only key and the human approver on every live order. See [docs/roadmap.md](docs/roadmap.md).
 
 Nothing in this repository is a claim of trading edge.
 
+> **Paper only.** There is no private key, no wallet, no signing, and no code path that posts to Hyperliquid's `/exchange` endpoint.
+> `hltrader.LIVE_TRADING_ENABLED` is `False`. The config loader refuses `mode: live`. Tests scan the source for signing code and for that endpoint.
+> A future live order must pass the risk manager and wait in the approval queue as `PENDING_APPROVAL`. It expires after 15 minutes. There is no command that approves an order. `LiveExecutionService.submit` always raises.
+
 ## Architecture
 
-```
-specialists -> schema validator -> PM -> deterministic Risk Manager -> human approval (expiry) -> execution -> append-only audit log
+Solid boxes are built. Dashed arrows are reserved and not wired. The portfolio manager here is deterministic code, not a model. Optional model commentary on risk, a metrics stack, and a secrets manager are not built, so they are omitted rather than drawn as if they ran.
+
+```mermaid
+flowchart TD
+  subgraph sources["Data sources, read only"]
+    MD["Public market data: prices, books, funding"]
+    FIL["Company filings, not built"]
+    XAPI["Social posts, not built"]
+  end
+
+  subgraph ingest["Ingestion, deterministic code"]
+    NORM["Closed candles and live books, timestamped"]
+    PACK["Point-in-time pack for the chart reader"]
+  end
+
+  subgraph agents["Readers: no broker key and no order tool"]
+    FUND["Business-quality check, interface only"]
+    TECH["Chart reader: indicators in code, model interprets"]
+    SENT["Social-mood reader, stub"]
+    SCHEMA["Schema validator"]
+    PM["Portfolio manager: drafts a limit order"]
+  end
+
+  RISK["Risk manager, ordinary code"]
+  HUMAN["Approval queue, expires in 15 minutes"]
+
+  subgraph exe["Execution, separate from the readers"]
+    HOOK["Hook: risk pass, idempotency key, halt"]
+    OMS["Paper order state machine"]
+    PAPER["Paper broker"]
+    LIVE["Live sender, always refuses"]
+  end
+
+  LOG["Hash-chained audit log"]
+  KILL["Halts: daily, weekly, and drawdown flatten"]
+
+  MD --> NORM --> PACK --> TECH --> SCHEMA
+  FIL -.-> FUND
+  XAPI -.-> SENT
+  FUND -.-> SCHEMA
+  SENT -.-> SCHEMA
+  SCHEMA --> PM --> RISK
+  RISK -->|rejected| PM
+  RISK -->|inside the limits| HOOK
+  RISK -->|would-be live entry| HUMAN
+  HUMAN -.-> LIVE
+  HOOK --> OMS --> PAPER
+  KILL --> HOOK
+  RISK --> KILL
+  PAPER -->|positions and profit and loss| RISK
+  TECH --> LOG
+  PM --> LOG
+  RISK --> LOG
+  HUMAN --> LOG
+  OMS --> LOG
 ```
 
-The Risk Manager is ordinary code. It is never a model, and a model cannot loosen a limit.
+The longer walkthrough of each box is in [docs/architecture.md](docs/architecture.md).
 
-| Piece | Code | Behavior |
+## One decision cycle
+
+```mermaid
+sequenceDiagram
+  participant Src as Market data
+  participant Eng as Engine
+  participant Tech as Chart reader
+  participant Val as Schema validator
+  participant PM as Portfolio manager
+  participant Risk as Risk manager
+  participant Paper as Paper broker
+  participant Log as Audit log
+
+  Eng->>Src: Closed candles and the book as of now
+  Eng->>Eng: Apply funding and sweep stops
+  Eng->>Risk: Update halts
+  Risk-->>Paper: Flatten or trim if a halt or a weekend requires it
+  Eng->>Tech: Point-in-time pack only
+  Tech->>Tech: Tools compute indicators
+  Tech-->>Val: Structured opinion
+  Val-->>Eng: Valid signal, or a marked gap
+  Eng->>PM: Draft a limit order
+  PM-->>Risk: Proposal
+  Risk-->>Eng: Pass, or every failing reason
+  Eng->>Paper: Simulate the fill if it passed
+  Eng->>Log: Append the hash-chained record
+```
+
+Stops and the drawdown flatten run even when new entries are blocked. A gap from a reader that is not built does not become an order. Re-running the same closed inputs does not call the model twice and does not double-fill.
+
+## Components
+
+**Chart reader, built.** Two layers in one agent. CMT (Chartered Market Technician) structure on one side, order-flow and funding on the other. Measurements are code. The large language model (LLM), if you turn one on, only interprets them. Default is an offline mock. Detail: [docs/technical-analyst.md](docs/technical-analyst.md).
+
+**Business-quality check, not built.** Interface only (`FundamentalGate`). It may one day allow or veto a name from filings. It cannot size an order or loosen a limit.
+
+**Social-mood reader, not built.** Stub. The sanitizer that would strip links and treat posts as untrusted data is not written.
+
+**Portfolio manager, built.** Deterministic. Turns a valid chart signal into a limit order sized from the stop. A short opinion becomes "stay out." It cannot waive a limit.
+
+**Schema validator, built.** Fail closed. A long or short without a stop is invalid. Unknown fields in a section fail. A stub is a marked gap.
+
+**Risk manager, built.** Ordinary code. Collects every failing reason. Reduce-only orders are not blocked by loss halts, so risk can always be taken off. A model cannot edit the limits.
+
+**Approval queue, built as a waiting room only.** `PENDING_APPROVAL` expires after 15 minutes. The only approver id the code accepts is `operator`. No command grants it. An approval still cannot reach a live fill.
+
+**Execution, paper built, live stubbed.** The hook checks the risk pass, the idempotency key, and the halt. The paper broker walks the book up to the limit. The live sender holds no trade-only key and always raises. The separate process that would hold that key is not in this repository.
+
+**Audit log, built.** Append-only tables and a hash chain. `hl-trader verify-audit` recomputes it. Model keys are not stored there.
+
+## Safety model
+
+Live trades are prevented by the absence of signing code, the absence of a broker key, a loader that refuses live mode, a live sender that always raises, and the lack of any approve command. The full list is in [docs/safety.md](docs/safety.md).
+
+## Universe
+
+Single-stock perpetuals of listed operating companies, the set a filings-based value check could underwrite. Indices, exchange-traded funds, commodities, currencies, rates, and pre-IPO (initial public offering) names are out. `xyz:SP500` is the benchmark only and is refused if it appears in the whitelist. Eight names are also excluded by hand (crypto-adjacent names and very new listings). Rules and the exclusion table: [docs/universe.md](docs/universe.md).
+
+## Risk limits
+
+The canonical table, with the reason for each number. Halt mechanics are in [docs/risk-limits.md](docs/risk-limits.md).
+
+| Limit | Value | Rationale |
 |---|---|---|
-| Technical analyst | `analyst.py` | One agent, two layers. Indicator math is plain code; the model interprets it. Default signal source. |
-| EMA benchmark | `specialists.TechnicalSpecialist` | Moving-average baseline. Select it with `strategy.name: ema_trend`. |
-| Fundamental / sentiment | `specialists.py` | Stubs. `FundamentalGate` is the filings-only interface and is not called. |
-| Schema validator | `validate_specialist_output` | Fail closed. A long or short without a stop is invalid. |
-| PM | `pm.py` | Turns a valid signal into a limit order sized from the stop. Proposals only. |
-| Risk Manager | `risk.py` | Collects every failing reason code. Reduce-only orders are not blocked by entry halts. |
-| Human approval | `execution.ApprovalQueue` | `PENDING_APPROVAL / APPROVED / REJECTED / EXPIRED`. Only the approver id `operator` can approve. 15 minute expiry. No CLI approves anything. |
-| Execution | `PaperExecutionService`, `LiveExecutionService` | Paper: idempotent orders, state machine, IOC-style limits. Live: `submit()` always raises. |
-| Audit log | `journal.py` | SQLite. Audit tables are append-only and hash-chained. `verify-audit` detects edits. |
-| Backtest | `backtest.py`, `engine.py`, `sources.py` | Same engine. Signals use closed candles. Fills are at the next bar's open. |
+| Starting equity | 2,000 USD | Small paper account, so the position cap usually binds before the risk target. |
+| Risk per trade | 1% of equity | Size uses the distance to the mandatory stop. A long closure adds 5% of price to that distance. |
+| Stop required | yes | The loader refuses to turn this off. |
+| Position and order notional | 25% of equity | One name cannot become the whole book. |
+| Open positions | 4, at most 2 per sector | Caps concentration. An unmapped sector is rejected. |
+| Gross exposure | 1.0x equity | Sum of absolute notionals. |
+| Margin | isolated, 2x | Cash posted is notional divided by 2, and never above the market maximum. Keeps estimated liquidation past a normal stop. |
+| Direction | long only | A short signal is treated as flat. |
+| Daily loss | 3% | Kill switch. New risk stops until a manual reset. Does not flatten. |
+| Weekly loss | 6% | New risk stops until a manual reset. The next week does not clear it. Does not flatten. |
+| Drawdown | 15% from peak | Full halt until a manual reset, and every open position is flattened. |
+| Weekend gross | half the normal cap | Closures of at least 24 hours. Trim starts 60 minutes ahead. |
+| Closed market | no new entries | While the external price source is closed. |
+| Earnings | half size | Inert until `config/earnings.yaml` has events. |
+| Funding | skip above 30% APR against the position | Avoids an extreme carry. |
+| New trades | 3 per UTC day | Exits and stops do not count. |
+| Entry limit | 0.3% | Also the cap on estimated slippage. |
+| Exit, stop, flatten limit | 1.0% | Wider, so a protective order can still fill. |
+| Visible depth | 10x the order | Inside the limit. A missing book fails closed. |
+| Book age | 20 seconds | Stale live books are rejected. |
+| Approval expiry | 15 minutes | A late approval is refused. |
 
-One cycle (`Engine.cycle`): mark, funding, stop sweep, halt update, de-risk and halt-flatten, specialists, validator, PM, risk, paper execution, equity snapshot.
+## Fees, funding, and the closed market
 
-## Layout
+Taker fees only: 0.090% standard, or 0.0090% in growth mode, at tier 0. Funding is hourly, `payment = -size * price * rate`. Isolated margin floors a loss at the cash posted for that position. Weekends and long holidays block new entries, halve gross exposure, and widen the assumed gap by 5% of price. Detail: [docs/market-model.md](docs/market-model.md).
 
-```
-config/        risk.yaml  settings.yaml  universe.yaml  whitelist.yaml  calendar.yaml  earnings.yaml
-src/hltrader/  market data, sessions, fees, risk, broker, engine, analyst, indicators, journal, CLI
-scripts/       regenerate the market-class table
-tests/         pytest
-.github/workflows/pytest.yml
-data/          git-ignored: paper.sqlite, backtests/, logs/
-```
+## Backtests
 
-## Run
+Same code as a paper tick. Closed bars only, fills at the next bar's open, no historical L2 book (a synthetic book is assumed). The one recorded 90-day run is the moving-average baseline, not the chart reader. Method, limits, and those figures: [docs/backtest.md](docs/backtest.md).
+
+## Config, commands, tests
+
+| Topic | Page |
+|---|---|
+| Config files | [docs/configuration.md](docs/configuration.md) |
+| Commands | [docs/cli.md](docs/cli.md) |
+| Setup, tests, CI | [docs/setup.md](docs/setup.md) |
+| Venue API quirks | [docs/api.md](docs/api.md) |
+| Roadmap and open decisions | [docs/roadmap.md](docs/roadmap.md) |
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
-hl-trader universe [--write] [--verbose]   # rebuild the tradable list from the public API
-hl-trader tick [--shadow-live]             # one paper cycle (public data only)
-hl-trader run --interval 3600 [--max-ticks N]
-hl-trader status
-hl-trader backtest --days 90 [--sim-manual-reset]
-hl-trader reset-killswitch --which daily|weekly|drawdown|all --reason "..." --yes
-hl-trader approvals                        # read-only
-hl-trader verify-audit
 pytest
+hl-trader tick
 ```
 
-`--sim-manual-reset` pretends the daily kill switch is reset on the next UTC day. The weekly halt and the drawdown halt are not reset by that flag.
-
-## Default risk limits
-
-Set in `config/risk.yaml`. Each limit has a test. The loader refuses a config that turns off stops, allows cross margin, or allows market orders.
-
-| Limit | Default | Why |
-|---|---|---|
-| Starting equity | USD 2,000 | Small paper account so the position cap binds before the risk target. |
-| Risk per trade | 1% of equity | Size comes from the distance to the mandatory stop, plus a 5% gap allowance when a long closure is near. |
-| Position / order notional | 25% of equity | Stops one name from becoming the book. On this account it usually binds first, so realized risk per trade is well under 1%. |
-| Open positions | 4, and at most 2 per sector | Caps concentration. An unmapped sector cannot be traded. |
-| Gross exposure | 1.0x equity | Sum of absolute notionals. |
-| Margin | Isolated, 2x | Margin posted is notional / 2. Leverage cannot exceed the market's own max. 2x keeps the estimated liquidation past a normal stop. |
-| Direction | Long only | Short signals are treated as flat. The Risk Manager enforces this on its own. |
-| Daily loss | 3% from the UTC day-start equity | Kill switch. New risk is blocked until `reset-killswitch`. It does not flatten. |
-| Weekly loss | 6% from the UTC ISO-week-start equity | New risk is blocked until a manual reset. A new week does not clear it. It does not flatten. |
-| Drawdown | 15% from peak equity | Full halt until a manual reset, and every open position is flattened with a reduce-only limit. |
-| Weekend exposure | Half of the normal gross cap | Applied when a closure of at least 24 hours is active or near. The PM trims 60 minutes ahead. |
-| Closed market | No new entries | While the external price source is closed. |
-| Earnings | Half size, or flat | Window in `config/earnings.yaml`. The file is empty, so the rule is inert until it is filled in. |
-| Funding | Skip if funding against the position exceeds 30% APR | Avoids paying an extreme carry to hold a name. |
-| New trades | 3 per UTC day | Exits and stops do not count. |
-| Entry limit | 0.3% through the reference price | Also the cap on estimated book-walk slippage. |
-| Exit / stop / flatten limit | 1.0% through the reference price | Wider than the entry band so a protective order can still fill. |
-| Depth | 10x the order size inside the limit | Visible size, not an estimate of hidden size. |
-| Book age | 20 seconds | A stale live book fails closed. |
-| Approval expiry | 15 minutes | A late approval is refused. |
-
-Reason codes include `KILL_SWITCH`, `WEEKLY_LOSS_HALT`, `DRAWDOWN_HALT`, `STOP_REQUIRED`, `LIMIT_TOO_WIDE`, `MAX_POSITION_NOTIONAL`, `MAX_OPEN_POSITIONS`, `MAX_PER_SECTOR`, `MAX_GROSS_EXPOSURE`, `MAX_TRADES_PER_DAY`, `MARKET_CLOSED`, `WEEKEND_EXPOSURE_CAP`, `MAX_MARKET_LEVERAGE`, `EARNINGS_BLACKOUT`, `FUNDING_TOO_EXPENSIVE`, `INSUFFICIENT_DEPTH`, `EXCESSIVE_SLIPPAGE`.
-
-Resetting a halt re-bases that halt's reference (day start, week start, or peak) so it does not trip again on the same print. A reason is required.
-
-## Universe
-
-Only single-stock perps of listed operating companies. `config/universe.yaml` holds a class table for the `xyz` markets and a sector map. `hl-trader universe` pulls live meta and applies a fail-closed filter: class `single_stock`, listing `US`, session `equity_24_5`, sector mapped, 24h notional above `min_day_volume_usd`, not delisted, not in the manual exclusion list, then the top of that list by volume. Unknown markets stay out until they are classified.
-
-Indices, ETFs (including leveraged), commodities, FX, rates, pre-IPO names, and non-US listings are excluded. `xyz:SP500` is the benchmark only. The loader refuses a whitelist that contains it.
-
-Manual exclusions, kept out even if they would otherwise pass the filter:
-
-| Symbol | Reason |
-|---|---|
-| `xyz:CRCL` | Crypto-adjacent (stablecoin issuer). Crypto markets are out of scope. |
-| `xyz:COIN` | Crypto-adjacent (exchange). |
-| `xyz:IREN` | Crypto-adjacent (bitcoin mining). |
-| `xyz:ANT` | Recent listing, short public history. |
-| `xyz:SPCX` | Recent listing (converted from a pre-IPO perp). |
-| `xyz:CBRS` | Recent listing (converted from a pre-IPO perp). |
-| `xyz:QNT` | Recent listing (converted from a pre-IPO perp). |
-| `xyz:SKHY` | Recent listing (converted from a pre-IPO perp). |
-
-The checked-in whitelist is the eight names that passed the filter when it was last generated: NVDA, MU, NET, SNDK, GOOGL, TSLA, META, NBIS. Re-run `hl-trader universe --write` to refresh it. The refresh uses today's volume, so a backtest that uses it has survivorship bias.
-
-## Technical analyst
-
-`TechnicalAnalyst` is the default signal source (`strategy.name: technical_analyst`). It is one agent with two layers and no order tools.
-
-**Layer 1, CMT.** Primary trend and Dow theory, multiple timeframes (1h, and 4h / 1d / 1w only when those buckets are complete), support and resistance, a small set of classical patterns, EMA 20/50, RSI and MACD with divergence, volume and OBV, ATR regime, and relative strength against `xyz:SP500`. The stop and the invalidation level are computed in code: just beyond the nearest swing, and at least one ATR away, otherwise two ATR from price. The model does not get to invent those prices.
-
-**Layer 2, microstructure.** Level-1 order-flow imbalance across book snapshots, depth imbalance inside 10 bps, spread, funding, book-versus-oracle premium, the session label (`external_open`, `external_closed_weekend`, `external_closed_overnight`, `external_closed_holiday`, `market_open_window`), a premium z-score computed only against the same session, the last open gap when snapshots cross a reopen, a regime label (`trending`, `ranging`, `high_vol`), and an EWMA volatility forecast. The forecast's size multiplier is capped at 1, so it can shrink a proposal and cannot increase it. The Risk Manager ignores it.
-
-When the two layers point at opposite directions, the output sets `disagreement.layers_disagree`, says so in the rationale, and caps confidence at 0.45. Direction follows the CMT read in the offline mock. A live model may phrase the conflict differently; the harness still raises the flag if the tool results disagree, and still caps confidence.
-
-A section with no usable input is `insufficient_data`, not a guessed number. The output is `technical.cmt.v1` and must pass `validate_specialist_output`.
-
-**Point in time.** `build_view` drops any candle whose close is at or after the decision time, and any book snapshot timestamped after it. Higher timeframes are built only from those closed bars, and a bucket is emitted only when it is complete. Tools cannot fetch data.
-
-**Providers.** `analyst.provider` in `config/settings.yaml`:
-
-| `provider` | What it does |
-|---|---|
-| `mock` (default) | Deterministic tool loop. No network, no key. This is what tests and CI run. |
-| `openai_compatible` | `POST {base_url}/chat/completions` with tool calls. |
-| `anthropic` | `POST {base_url}/v1/messages` with tool use. |
-
-`base_url`, `model`, and `api_key_env` come from config. The key is read from that environment variable and is refused if the name looks like a wallet or signing secret. It is not written to the audit log. If a live provider is selected and the key, model, or base URL is missing, the specialist returns a gap and does not trade. There is no host hard-coded in the package.
-
-The same closed inputs and prompt version are not sent to the model twice. The first run is stored and reused until the inputs change. The audit record is written on the real run: inputs hash, prompt version (`technical-analyst-cmt-micro-v1`), provider, model, tool trace, and output.
-
-The offline mock's direction rule is a fixed score over the tool results (trend, moving averages, momentum, volume, relative strength, then book imbalance, order-flow, and premium z-score). It exists so the loop can be tested. It is not a researched signal.
-
-## EMA benchmark
-
-`strategy.name: ema_trend` keeps the previous signal source: long when the fast EMA is above the slow EMA and price is above the slow EMA, with a stop at 2 x ATR(14). Defaults are 20 and 50. It fills only the moving-average, volatility, and risk sections; every other section is `not_implemented`. Shorts stay off because `allow_short` is false and the Risk Manager is long-only anyway.
-
-## Fees, funding, margin
-
-* Fees: HIP-3 standard 0.090% taker / 0.030% maker at tier 0, or growth mode 0.0090% / 0.0030% when meta says growth mode is on. Sources are cited in `fees.py`. Only taker orders are simulated.
-* Funding: hourly, `payment = -size * price * rate`. Longs pay when the rate is positive.
-* Fills walk the book up to the limit. The remainder is cancelled. Isolated margin is notional / leverage. The estimated liquidation price is `entry * (1 -/+ (1/lev - 1/(2*maxLev)))`. Loss on a close is floored at the posted margin. An entry whose estimated liquidation sits before its stop is rejected.
-
-## Sessions
-
-`sessions.py` and `config/calendar.yaml`. Equity perps follow the 24/5 external session (Sunday 20:05 ET to Friday 20:00 ET), with holidays and early closes. The index class (`xyz:SP500`, `xyz:XYZ100`) is 23/5 and has a daily gap. The calendar is fail-closed once it no longer covers today (valid through 2026-12-31). A closure of at least 24 hours is treated as a weekend: gross exposure is halved and the stop distance used for the risk check is widened by 5%.
-
-## Backtest caveats
-
-The API has no historical L2 book, so backtest fills use a synthetic book (0.5 bps half-spread, USD 50,000 per level, 4x wider while the external market is closed). That shape was taken from one live snapshot and is an assumption, not a measured history. Funding in a backtest uses the historical rates the API returns. Rejection counts are inflated because a blocked proposal is repeated every hour.
-
-The numbers below are from one 90-day replay of the **EMA benchmark** on 2026-12-09, eight stocks, against `xyz:SP500`. They are not a result for the technical analyst, and they are not an edge.
-
-| Variant | Return | Max drawdown | Entries | Fees | Net funding | Risk-rejected orders |
-|---|---|---|---|---|---|---|
-| Kill switch left tripped | -5.92% | 13.81% | 151 | USD 12.64 | -USD 10.66 | 2,922 of 3,236 proposed |
-| One simulated daily reset | -6.65% | 13.81% | 157 | USD 13.05 | -USD 11.00 | 2,788 of 3,113 proposed |
-
-Over that same window, `xyz:SP500` buy-and-hold was -5.64% and an equal-weight buy-and-hold of the eight stocks was -29.62%.
-
-## API quirks
-
-* Public reads are `POST https://api.hyperliquid.xyz/info` only. The client budgets 1000 of the 1200 weight/minute/IP limit. `l2Book` and `allMids` weigh 2; most other info requests weigh 20, plus extra per 60 candles or 20 funding rows.
-* HIP-3: `meta`, `allMids`, and `metaAndAssetCtxs` need `dex: "xyz"`. `l2Book`, `candleSnapshot`, and `fundingHistory` need the prefixed coin (`xyz:NVDA`). A bare `NVDA` comes back as HTTP 500 with body `null`.
-* `candleSnapshot` returns at most 5,000 candles. The client pages. The in-progress candle is dropped before use.
-* Some `xyz` markets are isolated-only, which matches the isolated-margin rule.
-
-## What a model call costs
-
-The default provider is `mock`, which costs nothing and does not leave the machine.
-
-A live call is two requests per symbol per new set of closed inputs, if the model requests every tool in one turn and then writes the interpretation. Measured on one 240-bar pack, that is about 3,100 input tokens and 225 output tokens, using a character count divided by 4. That is not a provider tokenizer, so treat it as a rough size, not a bill. Prices below are the published standard rates checked on 2026-12-09 (OpenAI: developers.openai.com/api/docs/pricing; Anthropic: platform.claude.com/docs/en/about-claude/pricing). Prompt caching is not included; a cache hit on the second call would be cheaper. A model that calls tools one at a time would be more expensive.
-
-| Model | Input / output per 1M tokens | Approx. per symbol | Approx. per 8-name cycle |
-|---|---|---|---|
-| `claude-haiku-5-5` (prompts under 100k tokens) | $0.10 / $0.50 | $0.0004 | $0.003 |
-| `gpt-5-mini` | $0.25 / $2.00 | $0.0012 | $0.010 |
-| `gpt-4.1-mini` | $0.40 / $1.60 | $0.0016 | $0.013 |
-| `claude-sonnet-5-5` | $2 / $10 | $0.0085 | $0.068 |
-
-Eight names, once per new hour, is on the order of a few cents a day for Haiku or `gpt-5-mini` and about $1.60 a day for Sonnet, before caching. The package does not pick a live model. Set `analyst.provider`, `analyst.model`, and `analyst.base_url`, and put the key in `HL_TRADER_LLM_API_KEY` (or whatever `api_key_env` names).
-
-## Open questions
-
-* Which live provider and model to use, if any. The mock is the default on purpose.
-* Whether the volatility size hint should ever be allowed above 1. It cannot, today.
-* The sector map and the class table are hand-maintained and should be reviewed when the venue lists new markets.
-* Where earnings dates should come from. `config/earnings.yaml` is empty.
-* Where a continuous paper loop should run.
-* Any live-trading design (a separate process, a trade-only key, who holds the approver role) is not built. `submit` on the live service raises.
+`pytest` needs no key and no network. The workflow `.github/workflows/pytest.yml` runs that suite on every push and pull request.

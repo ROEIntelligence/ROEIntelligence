@@ -36,7 +36,7 @@ flowchart TD
   Person --> LiveRefuse["Live sender always refuses"]
 ```
 
-## Architecture (matches `/workspace/trading-harness/diagram.mmd`)
+## Architecture
 
 Solid boxes are built. Dashed arrows are reserved and not wired. The portfolio manager here is deterministic code. The technical reader is the EMA baseline in `specialists.py`, not a model. Optional model commentary on risk, a metrics stack, and a secrets manager are not built, so they are omitted rather than drawn as if they ran.
 
@@ -157,7 +157,7 @@ data/          git-ignored: paper.sqlite, backtests/, logs/
 ## Run
 
 ```bash
-cd /workspace/hl-trader && source .venv/bin/activate   # python3 -m venv .venv && pip install -e . pytest  (first time)
+cd ROEIntelligence && source .venv/bin/activate   # python3 -m venv .venv && pip install -e . pytest  (first time)
 hl-trader universe [--write] [--verbose]    # rebuild the tradable list from the live API + filter; --write updates config/whitelist.yaml
 hl-trader tick [--shadow-live]              # one live paper cycle (public data only)
 hl-trader run --interval 3600 [--max-ticks N]

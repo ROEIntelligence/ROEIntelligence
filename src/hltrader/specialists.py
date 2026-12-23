@@ -1,4 +1,4 @@
-"""Specialist layer (agent side of the architecture in /workspace/trading-harness/diagram.mmd).
+"""Specialist layer (agent side of the architecture).
 
 Specialists have NO broker credentials and NO order tools: they read a data pack and return JSON. Every output goes
 through validate_specialist_output() (the "schema validator" box); invalid outputs are marked as gaps and never reach

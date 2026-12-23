@@ -6,7 +6,126 @@
 
 Nothing in this repo is a claim of trading edge. The baseline strategy is a deliberately naive EMA trend follower whose job is to exercise the plumbing.
 
+## How it works
+
+This program watches a short list of company stocks that also trade on Hyperliquid as perpetual futures, and it proposes trades in those contracts. It does not buy the shares, and nothing here sends a real order.
+
+Each pass follows the same steps.
+
+1. Three readers look at the name. None of them can place an order. The technical reader is the one that is running: a naive EMA trend follower on closed candles, with an ATR stop. The business-quality check and the social-mood reader are reserved slots and return marked gaps.
+2. The portfolio manager uses the technical view. If the view is a long, it drafts a trade: which contract, how large, and the stop. That draft cannot override a limit. A short opinion is treated as stay out.
+3. Hard-coded safety rules inspect the draft. They cap size, open positions, and losses. A 3% daily loss or a 15% drawdown from peak blocks new risk until a manual reset. A 6% weekly loss blocks new risk until the next ISO week. These halts do not flatten open positions. Weekend and earnings rules can trim exposure.
+4. A paper fill does not wait on a person. A would-be live trade would wait in the approval queue, and that approval expires after fifteen minutes. This program has no command that grants it.
+5. The last step here is a simulation: the program walks the public order book and pretends the fill happened. The piece that would send a real order always refuses.
+
+The safety rules are ordinary code. They are fixed numbers a reader cannot edit, and no reader holds a key that could send an order.
+
+```mermaid
+flowchart TD
+  Watch["Watch a short list of stock contracts"] --> Readers["Three readers, each with only their own notes"]
+  Readers --> Business["Business-quality check, not built"]
+  Readers --> Tech["Technical reader: EMA trend on closed candles"]
+  Readers --> Mood["Social-mood reader, stub"]
+  Business --> Weigh["Portfolio manager uses the technical view and drafts a trade"]
+  Tech --> Weigh
+  Mood --> Weigh
+  Weigh --> Rules["Fixed safety rules check size and losses"]
+  Rules -->|outside the limits| NoTrade["No trade"]
+  Rules -->|inside the limits| Paper["Simulated fill with play money"]
+  Rules -->|would-be live entry| Person["Approval queue, expires in 15 minutes"]
+  Person --> LiveRefuse["Live sender always refuses"]
+```
+
 ## Architecture (matches `/workspace/trading-harness/diagram.mmd`)
+
+Solid boxes are built. Dashed arrows are reserved and not wired. The portfolio manager here is deterministic code. The technical reader is the EMA baseline in `specialists.py`, not a model. Optional model commentary on risk, a metrics stack, and a secrets manager are not built, so they are omitted rather than drawn as if they ran.
+
+```mermaid
+flowchart TD
+  subgraph sources["Data sources, read only"]
+    MD["Public market data: prices, books, funding"]
+    FIL["Company filings, not built"]
+    XAPI["Social posts, not built"]
+  end
+
+  subgraph ingest["Ingestion, deterministic code"]
+    NORM["Closed candles and live books, timestamped"]
+    PACK["Closed candles for the technical specialist"]
+  end
+
+  subgraph agents["Readers: no broker key and no order tool"]
+    FUND["Business-quality check, stub"]
+    TECH["Technical specialist: EMA trend and ATR stop"]
+    SENT["Social-mood reader, stub"]
+    SCHEMA["Schema validator"]
+    PM["Portfolio manager: drafts a limit order"]
+  end
+
+  RISK["Risk manager, ordinary code"]
+  HUMAN["Approval queue, expires in 15 minutes"]
+
+  subgraph exe["Execution, separate from the readers"]
+    HOOK["Hook: risk pass, idempotency key, halt"]
+    OMS["Paper order state machine"]
+    PAPER["Paper broker"]
+    LIVE["Live sender, always refuses"]
+  end
+
+  LOG["Hash-chained audit log"]
+  KILL["Halts: daily and drawdown need a manual reset; weekly clears next ISO week"]
+
+  MD --> NORM --> PACK --> TECH --> SCHEMA
+  FIL -.-> FUND
+  XAPI -.-> SENT
+  FUND -.-> SCHEMA
+  SENT -.-> SCHEMA
+  SCHEMA --> PM --> RISK
+  RISK -->|rejected| PM
+  RISK -->|inside the limits| HOOK
+  RISK -->|would-be live entry| HUMAN
+  HUMAN -.-> LIVE
+  HOOK --> OMS --> PAPER
+  KILL --> HOOK
+  RISK --> KILL
+  PAPER -->|positions and profit and loss| RISK
+  TECH --> LOG
+  PM --> LOG
+  RISK --> LOG
+  HUMAN --> LOG
+  OMS --> LOG
+```
+
+The longer walkthrough of each box is in [docs/architecture.md](docs/architecture.md).
+
+## One decision cycle
+
+```mermaid
+sequenceDiagram
+  participant Src as Market data
+  participant Eng as Engine
+  participant Tech as Technical specialist
+  participant Val as Schema validator
+  participant PM as Portfolio manager
+  participant Risk as Risk manager
+  participant Paper as Paper broker
+  participant Log as Audit log
+
+  Eng->>Src: Closed candles and the book as of now
+  Eng->>Eng: Apply funding and sweep stops
+  Eng->>Risk: Update halts
+  Risk-->>Paper: Trim if a weekend or earnings window requires it
+  Eng->>Tech: Closed candles only
+  Tech->>Tech: EMA and ATR on those bars
+  Tech-->>Val: Structured opinion
+  Val-->>Eng: Valid signal, or a marked gap
+  Eng->>PM: Draft a limit order
+  PM-->>Risk: Proposal
+  Risk-->>Eng: Pass, or every failing reason
+  Eng->>Paper: Simulate the fill if it passed
+  Eng->>Log: Append the hash-chained record
+```
+
+Stops and weekend or earnings trims run even when new entries are blocked. A gap from a reader that is not built does not become an order. Re-running the same closed bar does not double-fill. The loss halts block new risk; they do not flatten the book.
 
 specialists -> schema validator -> PM -> deterministic Risk Manager -> human approval (expiry) -> execution service -> append-only audit log
 
